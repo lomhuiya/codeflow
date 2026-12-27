@@ -24,6 +24,10 @@ const preview = async () => {
     row.textContent = [
       i + 1,
       s.role,
+      s.when && "条件 " + s.when,
+      s.routes && "分流 " + s.routes.join(" / "),
+      s.parallel && "并行 " + s.parallel,
+      s.review && "返工上限 " + s.review,
       "→",
       s.profile,
       s.model,
@@ -118,6 +122,7 @@ bind("export", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 });
 listen((e) => {
+  if (e.message) append("\n" + e.message + "\n");
   if (e.role)
     append("\n\n▶ " + e.role + " · " + e.id + " / " + e.attempt + "\n");
   if (e.chunk) append(e.chunk);

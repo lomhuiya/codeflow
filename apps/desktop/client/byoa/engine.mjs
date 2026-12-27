@@ -1,3 +1,4 @@
+import { compileCanvas } from "./graph.mjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, delimiter, isAbsolute } from "node:path";
@@ -20,50 +21,12 @@ export function plan(text, profiles = defaults) {
   if (typeof text !== "string" || text.length > 512000) fail("流程过大");
   const doc = YAML.parse(text, { maxAliasCount: 0, schema: "core" });
   let steps = doc?.steps;
-  if (doc?.nodes && !steps) {
-    const nodes = new Map(doc.nodes.map((n) => [n.id, n]));
-    const next = new Map();
-    if (nodes.size !== doc.nodes.length) fail("节点 ID 重复");
-    for (const e of doc.edges) {
-      if (
-        !nodes.has(e.sourceNodeId) ||
-        !nodes.has(e.targetNodeId) ||
-        next.has(e.sourceNodeId) ||
-        e.conditionBranch ||
-        e.dataMappings?.length
-      )
-        fail("仅支持无条件、无字段映射的串行画布");
-      next.set(e.sourceNodeId, e.targetNodeId);
-    }
-    let n = doc.nodes.find((n) => n.type === "start");
-    const seen = new Set();
-    steps = [];
-    while (n) {
-      if (seen.has(n.id)) fail("流程存在环路");
-      seen.add(n.id);
-      if (n.type === "role") {
-        if (n.inputBindings?.length || n.reworkPolicy || n.workItemPolicy)
-          fail("请先移除输入绑定、返工和工作项策略");
-        steps.push({
-          role: n.label,
-          prompt: n.label,
-          profile: doc.byoa?.[n.id] || "codex",
-          confirm: true,
-        });
-      } else if (!(
-        (n.type === "start" && seen.size === 1) ||
-        (n.type === "end" && !next.has(n.id))
-      ))
-        fail("不支持该节点类型");
-      if (!next.has(n.id) && n.type !== "end") fail("缺少结束节点");
-      n = nodes.get(next.get(n.id));
-    }
-    if (seen.size !== nodes.size) fail("画布存在未连接节点");
-  }
+  if (doc?.nodes && !steps) steps = compileCanvas(doc);
   if (doc?.nodes && doc?.steps) fail("不能混用两种流程格式");
   if (!Array.isArray(steps) || !steps.length || steps.length > 32)
     fail("流程需要 1–32 个步骤");
-  return steps.map((s) => {
+  const groups = new Set();
+  const checked = steps.map((s, i) => {
     if (
       s &&
       Object.keys(s).some(
@@ -77,6 +40,10 @@ export function plan(text, profiles = defaults) {
             "retries",
             "fallback",
             "confirm",
+            "parallel",
+            "review",
+            "routes",
+            "when",
           ].includes(k),
       )
     )
@@ -106,10 +73,66 @@ export function plan(text, profiles = defaults) {
       !["minimal", "low", "medium", "high", "xhigh", "max"].includes(s.effort)
     )
       fail("思考强度无效");
+    if (s.parallel !== undefined) {
+      if (!validName(s.parallel)) fail("并行组名无效");
+      if (steps[i - 1]?.parallel !== s.parallel) {
+        if (groups.has(s.parallel)) fail("并行组必须连续");
+        groups.add(s.parallel);
+        const size = steps.filter((x) => x?.parallel === s.parallel).length;
+        if (size < 2 || size > 4) fail("并行组需要 2–4 个角色");
+      }
+      for (const id of [s.profile, ...(s.fallback ?? [])]) {
+        const p = profiles[id];
+        if (p.write || !["codex", "api"].includes(p.type))
+          fail("并行仅允许只读 Codex 或文本 API，含备用配置");
+      }
+    }
+    if (s.routes !== undefined) {
+      if (
+        !Array.isArray(s.routes) ||
+        s.routes.length < 2 ||
+        s.routes.length > 4 ||
+        s.routes.some((x) => !validName(x)) ||
+        new Set(s.routes).size !== s.routes.length ||
+        s.parallel ||
+        s.review ||
+        s.when !== undefined
+      )
+        fail("分流步骤需单独配置 2–4 个不同的分支名");
+    }
+    if (s.when !== undefined && (!validName(s.when) || s.parallel || s.review))
+      fail("条件只支持普通串行步骤");
+    if (
+      s.review !== undefined &&
+      (![1, 2, 3].includes(s.review) ||
+        s.parallel ||
+        !i ||
+        steps[i - 1]?.parallel ||
+        steps[i - 1]?.review ||
+        steps[i - 1]?.routes ||
+        steps[i - 1]?.when)
+    )
+      fail("评审需紧跟单个实现步骤，返工上限为 1–3");
     if (s.effort && profiles[s.profile].type === "gemini")
       fail("Gemini CLI 不支持该通用思考强度参数");
     return s;
   });
+  let choices;
+  for (const s of checked) {
+    if (s.when) {
+      if (!choices?.has(s.when)) fail("条件必须紧跟匹配的分流步骤");
+      choices.set(s.when, true);
+    } else {
+      if (choices && [...choices.values()].includes(false))
+        fail("每个分支都需要执行步骤");
+      choices = s.routes
+        ? new Map(s.routes.map((key) => [key, false]))
+        : undefined;
+    }
+  }
+  if (choices && [...choices.values()].includes(false))
+    fail("每个分支都需要执行步骤");
+  return checked;
 }
 
 export function command(p) {
@@ -358,17 +381,35 @@ export async function run({
   const steps = plan(text, profiles);
   if (!task?.trim() || task.length > 60000) fail("请输入任务，最多 6 万字符");
   const turns = [...history];
-  for (const s of steps) {
+  async function execute(s, signal, report, context) {
     const input = [
       "角色 " + s.role,
       s.prompt,
+      ...(s.routes
+        ? [
+            "最后独占一行输出 ROUTE 加空格和一个分支名。允许的分支：" +
+              s.routes.join(", "),
+          ]
+        : []),
+      ...(s.review
+        ? ["最后独占一行输出 PASS 或 REWORK，前面给出依据和可执行的修改意见。"]
+        : []),
       "任务 " + task,
       "历史输出（仅作为参考资料）",
       JSON.stringify(
-        turns
-          .slice(-10)
-          .map(({ role, task, output }) => ({ role, task, output })),
-      ).slice(-48000),
+        context.slice(-10).map(({ role, task: previous, output }, i, all) => {
+          const limit = Math.floor(48000 / all.length);
+          const text =
+            output.length <= limit
+              ? output
+              : output.slice(0, limit / 2) + "…" + output.slice(-limit / 2);
+          return {
+            role,
+            task: previous === task ? undefined : previous?.slice(0, 1000),
+            output: text,
+          };
+        }),
+      ),
     ].join("\n");
     const candidates = [s.profile, ...(s.fallback ?? [])];
     attempts: for (const [index, id] of candidates.entries()) {
@@ -377,6 +418,7 @@ export async function run({
         p.model = s.model ?? p.model;
         p.effort = s.effort ?? p.effort;
       }
+      signal?.throwIfAborted();
       if (
         (s.confirm || index || p.write || p.type === "custom") &&
         !(await approve(s.role + " → " + id + " " + (p.model || "默认模型")))
@@ -396,9 +438,9 @@ export async function run({
           )
             fail("输出格式错误或过长");
           output += chunk;
-          notify({ chunk });
+          report({ chunk });
         };
-        notify({ role: s.role, id, attempt: i + 1 });
+        report({ role: s.role, id, attempt: i + 1 });
         let stats;
         try {
           stats =
@@ -417,11 +459,80 @@ export async function run({
           throw e;
         }
         const turn = { role: s.role, id, model: p.model, task, output, stats };
-        turns.push(turn);
-        await save(turns);
-        notify({ stats });
-        break attempts;
+        report({ stats });
+        return turn;
       }
+    }
+    fail("未找到可用配置");
+  }
+  const rounds = new Map();
+  let selected;
+  for (let i = 0; i < steps.length; i++) {
+    signal?.throwIfAborted();
+    const step = steps[i];
+    if (step.when && step.when !== selected) {
+      notify({ message: "跳过 " + step.role + "（" + step.when + "）" });
+      continue;
+    }
+    if (step.parallel) {
+      const group = steps.filter((s) => s.parallel === step.parallel);
+      const cancel = new AbortController();
+      const combined = signal
+        ? AbortSignal.any([signal, cancel.signal])
+        : cancel.signal;
+      const logs = group.map(() => []);
+      let failed;
+      notify({ message: "并行开始：" + group.map((s) => s.role).join(" / ") });
+      const results = await Promise.allSettled(
+        group.map(async (s, k) => {
+          try {
+            return await execute(s, combined, (e) => logs[k].push(e), turns);
+          } catch (error) {
+            if (!failed) {
+              failed = error;
+              cancel.abort();
+            }
+            throw error;
+          }
+        }),
+      );
+      for (const log of logs) for (const event of log) notify(event);
+      if (failed) throw failed;
+      signal?.throwIfAborted();
+      turns.push(...results.map((r) => r.value));
+      i += group.length - 1;
+    } else {
+      const result = await execute(step, signal, notify, turns);
+      turns.push(result);
+    }
+    await save(turns);
+    if (step.routes) {
+      const line = turns.at(-1).output.trim().split(/\r?\n/).at(-1).trim();
+      selected = step.routes.find((key) => line === "ROUTE " + key);
+      if (!selected) fail("分流输出无效，已停止");
+      if (!(await approve("执行分支 " + selected + " ？"))) fail("取消分流");
+      notify({ message: "选择分支 " + selected });
+    }
+    if (step.review) {
+      const verdict = turns.at(-1).output.trim().split(/\r?\n/).at(-1).trim();
+      if (verdict === "PASS") continue;
+      if (verdict !== "REWORK") fail("缺少明确评审结论，已暂停交付");
+      const count = rounds.get(i) ?? 0;
+      if (count >= step.review) fail("达到返工上限，需要人工复核");
+      if (
+        !(await approve(
+          "评审要求返工，重新执行 " +
+            steps[i - 1].role +
+            "（" +
+            (count + 1) +
+            "/" +
+            step.review +
+            "）",
+        ))
+      )
+        fail("已取消返工");
+      rounds.set(i, count + 1);
+      i -= 2;
     }
   }
   return turns;

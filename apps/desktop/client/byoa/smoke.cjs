@@ -7,6 +7,7 @@ const home = fs.mkdtempSync(
   path.join(require("node:os").tmpdir(), "byoa-smoke-"),
 );
 app.setPath("userData", home);
+delete process.env.BYOA_HOME;
 dialog.showOpenDialog = async () => ({ filePaths: [home] });
 dialog.showMessageBox = async () => ({ response: 1 });
 const target = path.join(home, "byoa");

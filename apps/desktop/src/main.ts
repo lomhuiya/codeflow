@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
@@ -299,9 +300,23 @@ function registerIpcHandlers(bridge: DesktopBridgeApi, window: BrowserWindow, we
   takeFeedbackRequest?: () => boolean,
   reminderNotifications?: ReminderNotificationCenter): () => void {
   if (!bridge.onEvent) throw new Error("DESKTOP_EVENT_BRIDGE_REQUIRED");
+  let byoa: { invoke(payload: unknown): Promise<unknown>; dispose(): void } | undefined;
   const operations: Record<string, (payload: unknown) => unknown> = {
     ...(takeUpdateCheckRequest ? { "desktop:takeUpdateCheckRequest": () => takeUpdateCheckRequest() } : {}),
     ...(takeFeedbackRequest ? { "desktop:takeFeedbackRequest": () => takeFeedbackRequest() } : {}),
+    "desktop:byoa": (payload: unknown) => {
+      if (!byoa) {
+        const { createLocalRunner } = createRequire(import.meta.url)("./byoa.cjs");
+        byoa = createLocalRunner({ app, dialog, shell, window, send: (value: unknown) => {
+          if (!window.isDestroyed() && !window.webContents.isDestroyed()
+              && isTrustedDesktopUrl(window.webContents.mainFrame.url, webEntry)) {
+            window.webContents.send("desktop:byoa-progress", value);
+          }
+        } });
+      }
+      if (!byoa) throw Error("BYOA_START_FAILED");
+      return byoa.invoke(payload);
+    },
     "desktop:getState": bridge.getState, "desktop:openWindow": bridge.openWindow,
     "desktop:exit": async (payload: unknown) => {
       if (payload === undefined) return await bridge.exit();
@@ -509,6 +524,7 @@ function registerIpcHandlers(bridge: DesktopBridgeApi, window: BrowserWindow, we
   return () => {
     unsubscribe();
     unsubscribeMigration?.();
+    byoa?.dispose();
     window.removeListener("maximize", sendWindowState);
     window.removeListener("unmaximize", sendWindowState);
     for (const channel of Object.keys(operations)) ipcMain.removeHandler(channel);

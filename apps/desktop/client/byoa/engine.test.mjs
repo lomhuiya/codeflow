@@ -205,3 +205,183 @@ test("API 返回普通 JSON", async (t) => {
     "OK",
   );
 });
+
+const parallel = (name) => ({ ...role, role: name, parallel: "checks" });
+const apiReply = (res, content) =>
+  res
+    .writeHead(200, { "content-type": "application/json" })
+    .end(JSON.stringify({ choices: [{ message: { content } }] }));
+async function requestPrompt(req) {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return JSON.parse(body).messages[0].content;
+}
+test(
+  "并行分支独立执行，统一保存并按声明顺序汇合",
+  { timeout: 5000 },
+  async (t) => {
+    const pending = [],
+      saved = [];
+    const api = await server(t, async (req, res) => {
+      const input = await requestPrompt(req);
+      if (input.startsWith("角色 汇总")) {
+        apiReply(res, input);
+        return;
+      }
+      pending.push({ res, input });
+      if (pending.length === 2)
+        for (const r of pending.reverse())
+          apiReply(r.res, r.input.startsWith("角色 A") ? "第一份" : "第二份");
+    });
+    const turns = await run({
+      ...options,
+      text: flow(parallel("A"), parallel("B"), { ...role, role: "汇总" }),
+      profiles: { local: api },
+      save: (ts) => saved.push(ts.length),
+    });
+    assert.deepEqual(saved, [2, 3]);
+    assert.deepEqual(
+      turns.slice(0, 2).map((x) => x.output),
+      ["第一份", "第二份"],
+    );
+    assert.match(turns[2].output, /第一份.*第二份/);
+  },
+);
+test("拒绝并行写入、可写降级和非连续分组", () => {
+  const profiles = {
+    local: { type: "codex" },
+    write: { type: "codex", write: true },
+  };
+  const a = parallel("A"),
+    b = parallel("B");
+  for (const doc of [
+    flow(a),
+    flow(a, { ...b, profile: "write" }),
+    flow({ ...a, fallback: ["write"] }, b),
+    flow(a, b, role, a, b),
+    flow(a, b, a, b, a),
+  ])
+    assert.throws(() => plan(doc, profiles));
+});
+test("并行分支失败不会保存不完整结果或执行下游", async (t) => {
+  let saved = false,
+    downstream = false;
+  const api = await server(t, async (req, res) => {
+    const input = await requestPrompt(req);
+    if (input.startsWith("角色 A")) return res.writeHead(400).end();
+    if (input.startsWith("角色 专家")) downstream = true;
+    apiReply(res, "ok");
+  });
+  await assert.rejects(
+    run({
+      ...options,
+      text: flow(parallel("A"), parallel("B"), role),
+      profiles: { local: api },
+      save: () => {
+        saved = true;
+      },
+    }),
+    /HTTP 400/,
+  );
+  assert.equal(saved || downstream, false);
+});
+test("原生画布并行汇合、角色提示、模型与非法环路", () => {
+  const nodes = [
+    "start",
+    "parallel-fork",
+    "role",
+    "role",
+    "parallel-join",
+    "end",
+  ].map((type, i) => ({ id: String(i), type, label: "角色" + i }));
+  const edges = ["01", "12", "13", "24", "34", "45"].map(
+    ([sourceNodeId, targetNodeId]) => ({ sourceNodeId, targetNodeId }),
+  );
+  const doc = {
+    nodes,
+    edges,
+    byoa: { 2: { profile: "codex", prompt: "测试指令", model: "test" } },
+  };
+  const result = plan(JSON.stringify(doc));
+  assert.equal(result[0].parallel, result[1].parallel);
+  assert.equal(result[0].prompt, "测试指令");
+  assert.equal(result[0].model, "test");
+  edges[4].targetNodeId = "1";
+  assert.throws(() => plan(JSON.stringify(doc)));
+});
+const review = { ...role, role: "评审", review: 1 };
+test("评审返工携带上一轮意见且仅重跑实现和评审", async (t) => {
+  const requests = [],
+    approvals = [];
+  const api = await server(t, async (req, res) => {
+    requests.push(await requestPrompt(req));
+    apiReply(
+      res,
+      ["计划", "修改", "需要幂等检查\nREWORK", "修复", "PASS", "交付"][
+        requests.length - 1
+      ],
+    );
+  });
+  await run({
+    ...options,
+    profiles: { local: api },
+    text: flow({ ...role, role: "计划" }, role, review, {
+      ...role,
+      role: "交付",
+    }),
+    approve: async (msg) => {
+      approvals.push(msg);
+      return true;
+    },
+  });
+  assert.equal(requests.length, 6);
+  assert.equal(approvals.length, 1);
+  assert.match(requests[3], /需要幂等检查/);
+});
+test("返工上限、人工拒绝、缺失结论一律停止", async (t) => {
+  let verdict = "REWORK";
+  const api = await server(t, async (req, res) => {
+    await requestPrompt(req);
+    apiReply(res, verdict);
+  });
+  const o = { ...options, profiles: { local: api }, text: flow(role, review) };
+  await assert.rejects(run(o), /返工上限/);
+  await assert.rejects(run({ ...o, approve: async () => false }), /取消返工/);
+  verdict = "大致通过";
+  await assert.rejects(run(o), /缺少明确评审结论/);
+});
+test("分流模板只执行确认过的分支，未知值和拒绝都停止", async (t) => {
+  const text = sample("triage.yaml");
+  let reply = "ROUTE docs";
+  const api = await server(t, async (req, res) => {
+    await requestPrompt(req);
+    apiReply(res, reply);
+  });
+  const o = {
+    ...options,
+    text,
+    profiles: { claude: api, codex: api, gemini: api },
+  };
+  assert.deepEqual(
+    (await run(o)).map((x) => x.role),
+    ["需求分流", "文案", "验收"],
+  );
+  reply = "ROUTE code";
+  assert.deepEqual(
+    (await run(o)).map((x) => x.role),
+    ["需求分流", "开发", "验收"],
+  );
+  await assert.rejects(run({ ...o, approve: async () => false }), /取消分流/);
+  reply = "ROUTE other";
+  await assert.rejects(run(o), /分流输出无效/);
+});
+test("分流与评审配置按整体预检，避免执行半个流程", () => {
+  assert.equal(plan(sample("review.yaml")).length, 4);
+  const a = { ...role, profile: "codex" };
+  for (const doc of [
+    flow({ ...a, when: "a" }),
+    flow({ ...a, routes: ["a", "b"] }, { ...a, when: "a" }),
+    flow({ ...a, review: 2 }),
+  ])
+    assert.throws(() => plan(doc));
+});

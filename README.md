@@ -1,6 +1,6 @@
 # CodeFlow
 
-> **BYOA 社区分支** · 安装依赖后运行 `pnpm byoa`。独立入口、账号配置、工作流和测试范围见 [使用指南](apps/desktop/client/byoa/README.md)。以下保留上游说明。
+> **BYOA 社区分支** · 安装依赖后运行 `pnpm byoa`。原版桌面可在本地协作画布点击「本机 BYOA」。账号配置、分流与并行评审模板及测试范围见 [使用指南](apps/desktop/client/byoa/README.md)。以下保留上游说明。
 
 [English](README.en.md) | 简体中文
 

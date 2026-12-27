@@ -52,3 +52,9 @@ exposeDesktopBridge(contextBridge, {
     onStateChange: (listener) => subscribeFixedChannel(ipcRenderer, "desktop:window-state", listener),
   },
 });
+
+// 仅向主窗口提供固定通道，执行目录和用户确认由主进程控制。
+contextBridge.exposeInMainWorld("codeflowByoa", {
+  invoke: (payload: unknown) => ipcRenderer.invoke("desktop:byoa", payload),
+  onProgress: (listener: (event: unknown) => void) => subscribeFixedChannel(ipcRenderer, "desktop:byoa-progress", listener),
+});

@@ -8,6 +8,7 @@
   "engines": { "node": ">=22.16.0 <23 || >=24 <25" },
   "scripts": {
     "byoa": "pnpm --filter @codeflowai/desktop exec electron client/byoa/main.cjs",
+    "test:byoa:panel": "pnpm --filter @codeflowai/desktop exec electron client/byoa/panel-smoke.cjs",
     "test:byoa:desktop": "pnpm --filter @codeflowai/desktop exec electron client/byoa/smoke.cjs",
     "test:byoa": "node --test apps/desktop/client/byoa/engine.test.mjs",
     "dev:web": "pnpm --filter @codeflowai/web dev",

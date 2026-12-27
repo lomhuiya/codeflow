@@ -1,0 +1,17 @@
+steps:
+  - role: 需求分流
+    profile: claude
+    routes: [docs, code]
+    prompt: 只需说明或文案时选 docs。需要排查代码或测试时选 code。不要修改文件。
+  - role: 文案
+    profile: gemini
+    when: docs
+    prompt: 输出可直接使用的文案，注明假设。不要修改文件。
+  - role: 开发
+    profile: codex
+    when: code
+    confirm: true
+    prompt: 检查现有实现，提供最小补丁和测试证据，仅在允许写入时修改。
+  - role: 验收
+    profile: codex
+    prompt: 核对需求和实际产出，列出已验证和未验证的部分，不修改文件。

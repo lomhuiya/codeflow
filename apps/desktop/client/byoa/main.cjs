@@ -1,36 +1,18 @@
 const YAML = require("yaml");
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { join } = require("node:path");
-const {
-  readFileSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-} = require("node:fs");
+const { readFileSync } = require("node:fs");
 const { DatabaseSync } = require("node:sqlite");
 const { pathToFileURL } = require("node:url");
-const home = join(app.getPath("userData"), "byoa");
-const config = join(home, "profiles.json");
 const page = join(__dirname, "index.html");
 let active;
 
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => active?.abort());
 app.whenReady().then(async () => {
-  const { run, plan, defaults } = await import("./engine.mjs");
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  if (!existsSync(config))
-    writeFileSync(config, JSON.stringify(defaults, null, 2), {
-      mode: 0o600,
-      flag: "wx",
-    });
-  const profiles = () => {
-    try {
-      return JSON.parse(readFileSync(config, "utf8"));
-    } catch {
-      throw Error("请检查本机 profiles.json 格式");
-    }
-  };
+  const { run, plan } = await import("./engine.mjs");
+  const { localSettings } = await import("./local.mjs");
+  const { home, config, profiles } = localSettings(app);
   const db = new DatabaseSync(join(home, "sessions.sqlite"));
   db.exec(
     "CREATE TABLE IF NOT EXISTS sessions (cwd TEXT PRIMARY KEY, turns TEXT, flow TEXT)",
@@ -79,6 +61,7 @@ app.whenReady().then(async () => {
           properties: ["openDirectory"],
         });
         if (result.canceled) return;
+        if (active) throw Error("任务运行中");
         cwd = result.filePaths[0];
         const row = read();
         return { cwd, flow: row?.flow, turns: JSON.parse(row?.turns || "[]") };
@@ -100,12 +83,13 @@ app.whenReady().then(async () => {
           doc.setIn(["steps", data.index, "profile"], data.name);
         else {
           const graph = doc.toJS({ maxAliasCount: 0 });
-          let n = graph.nodes.find((n) => n.type === "start");
-          for (let i = 0; i <= data.index; i++) {
-            const edge = graph.edges.find((e) => e.sourceNodeId === n.id);
-            n = graph.nodes.find((item) => item.id === edge.targetNodeId);
-          }
-          doc.setIn(["byoa", n.id], data.name);
+          const { compileCanvas } = await import("./graph.mjs");
+          const ids = [];
+          compileCanvas(graph, ids);
+          const key = ids[data.index];
+          const path = ["byoa", key];
+          if (typeof graph.byoa?.[key] === "object") path.push("profile");
+          doc.setIn(path, data.name);
         }
         return doc.toString();
       }

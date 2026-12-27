@@ -42,6 +42,7 @@ import { computeWorkflowAutoLayout, type WorkflowAutoLayoutDirection, type Workf
 import { withWorkflowEdgeRouting } from "./workflow-edge-layout";
 import { buildWorkflowReworkEdges, hasWorkflowReworkEdges, isWorkflowReworkVisualEdge } from "./workflow-rework-edges";
 import WorkflowAssigneeTemplateManager from "./workflow-assignee-template-manager.vue";
+import ByoaPanel from "./byoa-panel.vue";
 import WorkflowSmoothEdge from "./workflow-smooth-edge.vue";
 
 import { useApiContext } from "../../../composables/useApiContext";
@@ -1521,6 +1522,11 @@ function buildWorkflowPayload(): Omit<WorkflowDefinition, "createdAt" | "updated
 }
 
 // BYOA 社区版：导入只修改当前草稿，不复制工作区 ID、版本或发布状态。
+const byoaBindings = ref<Record<string, string | {profile:string; model?:string; effort?:string; prompt?:string}>>({});
+watch(() => [props.workflowId, props.workspaceId], () => { byoaBindings.value = {}; });
+function rolePrompt(id: string): string {
+  return orch.roles.find(role => role.id === id)?.systemPrompt ?? "";
+}
 const yamlInput = ref<HTMLInputElement | null>(null);
 function exportWorkflowYaml(): void {
   const link = document.createElement("a");
@@ -1549,6 +1555,8 @@ async function importWorkflowYaml(event: Event): Promise<void> {
     if (!window.confirm("将 YAML 导入当前草稿并覆盖画布内容？")) return;
     try {
       applyWorkflowSnapshot({ ...next, description: next.description ?? "" });
+      const local = (next as WorkflowDefinition & {byoa?: typeof byoaBindings.value}).byoa;
+      byoaBindings.value = local && typeof local === "object" ? local : {};
     } catch {
       applyWorkflowSnapshot(original);
       throw Error();
@@ -1992,6 +2000,10 @@ async function applyAutoLayout(direction: WorkflowAutoLayoutDirection) {
       <a-tooltip :title="workflowDescription || '未填写描述'" placement="bottomLeft" :overlay-style="{ maxWidth: '420px', whiteSpace: 'pre-wrap' }">
         <strong class="wf-editor__name-text">{{ workflowName || "未命名流程" }}</strong>
       </a-tooltip>
+      <ByoaPanel v-if="!props.previewReadonly && !sharedWorkspaceId"
+        :key="JSON.stringify([props.workspaceId, props.workflowId, byoaBindings])"
+        :session="JSON.stringify([props.workspaceId, props.workflowId])" :snapshot="buildWorkflowPayload"
+        :prompt-for="rolePrompt" :imported="byoaBindings" />
       <div class="wf-editor__toolbar-spacer" aria-hidden="true" />
       <button v-if="sharedWorkspaceId" class="wf-editor__ghost-btn" type="button" :disabled="isBuiltinReadonly" @click="openAssigneeTemplateManager" data-analytics-event="workflow_editor_open_assignee_template_manager">
         处理人模板

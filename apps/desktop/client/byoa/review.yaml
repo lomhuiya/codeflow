@@ -1,0 +1,17 @@
+steps:
+  - role: 接口检查
+    parallel: review
+    profile: codex
+    prompt: 只读检查接口兼容性和错误处理，注明文件位置。
+  - role: 测试检查
+    parallel: review
+    profile: codex
+    prompt: 只读检查测试覆盖和回归风险，注明文件位置。
+  - role: 实现
+    profile: codex
+    confirm: true
+    prompt: 合并以上建议，实现必要改动并提供测试证据。只读时说明权限限制。
+  - role: 评审
+    profile: claude
+    review: 2
+    prompt: 核对实际差异和测试结果。未达到验收标准时要求返工，不修改文件。

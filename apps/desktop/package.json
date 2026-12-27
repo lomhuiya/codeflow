@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "pnpm build && electron dist/main.js",
     "prepare:resources": "node scripts/prepare-resources.mjs",
-    "build": "pnpm typecheck && tsc -p tsconfig.build.json && esbuild src/preloadEntry.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && esbuild src/macosUninstallHelper.ts --bundle --platform=node --format=cjs --outfile=dist/macosUninstallHelper.cjs",
+    "build": "pnpm typecheck && tsc -p tsconfig.build.json && esbuild src/preloadEntry.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && esbuild client/byoa/native.mjs --bundle --platform=node --format=cjs --outfile=dist/byoa.cjs && esbuild src/macosUninstallHelper.ts --bundle --platform=node --format=cjs --outfile=dist/macosUninstallHelper.cjs",
     "test": "node --conditions=development --import tsx --test tests/**/*.test.ts \"tests/**/*.test.mjs\"",
     "test:electron": "pnpm build && node tests/electron-runtime.smoke.mjs",
     "test:ui": "pnpm build && node tests/electron-ui-workspace.smoke.mjs && node tests/electron-ui-threads.smoke.mjs && node tests/electron-ui-composer.smoke.mjs && node tests/electron-ui-chat-send.smoke.mjs && node tests/electron-ui-workspace-switch.smoke.mjs && node tests/electron-ui-local-workspace-journey.smoke.mjs",
