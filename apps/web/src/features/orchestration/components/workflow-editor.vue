@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { parse, stringify } from "yaml";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { ConnectionMode, Handle, MarkerType, Position, VueFlow, useVueFlow, type Connection, type Edge, type EdgeUpdateEvent, type Node } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
@@ -1519,6 +1520,45 @@ function buildWorkflowPayload(): Omit<WorkflowDefinition, "createdAt" | "updated
   };
 }
 
+// BYOA 社区版：导入只修改当前草稿，不复制工作区 ID、版本或发布状态。
+const yamlInput = ref<HTMLInputElement | null>(null);
+function exportWorkflowYaml(): void {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([stringify(buildWorkflowPayload())], { type: "application/yaml" }));
+  link.download = "codeflow.yaml";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+async function importWorkflowYaml(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || isBuiltinReadonly.value) return;
+  const epoch = workflowLoadEpoch;
+  const original = buildWorkflowPayload();
+  try {
+    if (file.size > 512000) throw Error();
+    const next = parse(await file.text(), { maxAliasCount: 0 }) as WorkflowDefinition;
+    if (epoch !== workflowLoadEpoch || isBuiltinReadonly.value) return;
+    if (!isRestorableDraftDefinition(next) || new Set(next.edges.map(e => e.id)).size !== next.edges.length) throw Error();
+    const ids = new Set(next.nodes.map(n => n.id));
+    if (ids.size !== next.nodes.length || next.nodes.some(n => !n.id || typeof n.id !== "string" ||
+        !["start","end","role","condition","parallel-fork","parallel-join"].includes(n.type) ||
+        !Number.isFinite(n.position?.x) || !Number.isFinite(n.position?.y)) ||
+        next.edges.some(e => !e.id || !ids.has(e.sourceNodeId) || !ids.has(e.targetNodeId))) throw Error();
+    if (!window.confirm("将 YAML 导入当前草稿并覆盖画布内容？")) return;
+    try {
+      applyWorkflowSnapshot({ ...next, description: next.description ?? "" });
+    } catch {
+      applyWorkflowSnapshot(original);
+      throw Error();
+    }
+    message.success("流程已导入草稿，请核对角色绑定后保存");
+  } catch {
+    message.error("无法导入，请选择 500 KB 以内的 CodeFlow 画布 YAML 文件");
+  }
+}
+
 /** 保存流程定义；普通用户在内置详情中只能读取配置。 */
 async function saveWorkflow(): Promise<boolean> {
   if (isBuiltinReadonly.value) {
@@ -1995,6 +2035,9 @@ async function applyAutoLayout(direction: WorkflowAutoLayoutDirection) {
             <button class="wf-editor__ghost-btn" type="button" :disabled="isBuiltinReadonly" @click="applyAutoLayout('vertical')" data-analytics-event="workflow_editor_apply_auto_layout_vertical">自动垂直布局</button>
             <button class="wf-editor__ghost-btn" type="button" :disabled="!hasSelectedBinding" @click="openBindingEditor" data-analytics-event="workflow_editor_open_binding_editor">编辑节点</button>
             <button class="wf-editor__danger-btn" type="button" :disabled="isBuiltinReadonly || !hasSelectedBinding" @click="removeSelectedBinding" data-analytics-event="workflow_editor_remove_selected_binding">删除选中</button>
+            <input ref="yamlInput" type="file" hidden accept=".yaml,.yml" @change="importWorkflowYaml" />
+            <button type="button" :disabled="isBuiltinReadonly" @click="yamlInput?.click()">导入 YAML</button>
+            <button type="button" @click="exportWorkflowYaml">导出 YAML</button>
             <button class="wf-editor__save-btn" type="button" :disabled="isBuiltinReadonly || !isDirty" @click="saveWorkflow" data-analytics-event="workflow_editor_save_workflow"><SaveOutlined /> {{ props.saveLabel || "保存" }}</button>
           </div>
         </div>

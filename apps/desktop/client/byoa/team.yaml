@@ -1,0 +1,12 @@
+steps:
+  - role: 需求分析
+    profile: claude
+    prompt: 分析需求，列出边界条件与可执行的验收标准。
+  - role: 实现
+    profile: codex
+    effort: high
+    confirm: true
+    prompt: 根据验收标准实现最小改动，运行测试，报告变更和未验证项。
+  - role: 评审
+    profile: gemini
+    prompt: 对照需求检查变更和测试证据，按严重性列出缺陷，不修改文件。

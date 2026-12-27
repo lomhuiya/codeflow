@@ -1,0 +1,4 @@
+steps:
+  - role: 开发
+    profile: codex
+    prompt: 检查工作区，说明修改方案。在权限允许时实现需求并运行相关测试。

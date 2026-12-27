@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'"
+  />
+  <title>CodeFlow · BYOA 社区版</title>
+  <link rel="stylesheet" href="style.css" />
+  <header>
+    <b>CodeFlow　/　BYOA</b><button id="choose">选择工作区</button
+    ><span id="path">未选择项目</span><button id="profiles">本机配置 ↗</button>
+  </header>
+  <main>
+    <section>
+      <h3>
+        协作流程 <button id="team">三人模板</button
+        ><button id="load">导入</button><button id="export">导出 YAML</button>
+      </h3>
+      <input hidden type="file" id="file" accept=".yaml,.yml,.json" />
+      <textarea
+        id="flow"
+        spellcheck="false"
+        aria-label="工作流 YAML"
+      ></textarea>
+      <h3>执行顺序 <button id="preview">检查流程</button></h3>
+      <div id="steps"></div>
+      <small
+        >修改 YAML
+        后重新检查。原画布仅支持串行流程。执行前请核对目标配置和权限。</small
+      >
+    </section>
+    <section>
+      <h3>任务记录 <button id="clear">清空上下文</button></h3>
+      <pre id="log">
+选择可信项目，输入任务。历史保存在本机，后续执行会携带最近输出。</pre>
+      <textarea
+        id="task"
+        placeholder="描述任务与验收标准…"
+        aria-label="任务"
+      ></textarea>
+      <footer>
+        <span id="status" role="status">就绪</span
+        ><button disabled id="stop">停止</button
+        ><button class="primary" id="run">运行流程</button>
+      </footer>
+    </section>
+  </main>
+  <script src="ui.js"></script>
+</html>

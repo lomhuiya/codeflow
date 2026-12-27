@@ -1,5 +1,7 @@
 # CodeFlow
 
+> **BYOA 社区分支** · 安装依赖后运行 `pnpm byoa`。独立入口、账号配置、工作流和测试范围见 [使用指南](apps/desktop/client/byoa/README.md)。以下保留上游说明。
+
 [English](README.en.md) | 简体中文
 
 [![GitHub stars](https://img.shields.io/github/stars/hanshangai/codeflow?style=social)](https://github.com/hanshangai/codeflow/stargazers)
