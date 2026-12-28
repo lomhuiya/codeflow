@@ -125,3 +125,20 @@ small,
 h3 button:first-child {
   margin-left: auto;
 }
+
+.planner {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.planner select {
+  min-width: 72px;
+  max-width: 150px;
+  float: none;
+  padding: 6px;
+}
+h3 {
+  flex-wrap: wrap;
+}

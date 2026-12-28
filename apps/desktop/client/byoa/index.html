@@ -39,6 +39,12 @@
         placeholder="描述任务与验收标准…"
         aria-label="任务"
       ></textarea>
+      <div class="planner">
+        <label for="supervisor">本地 Super Agent</label>
+        <select id="supervisor"></select
+        ><button id="design">生成计划</button>
+        <label><input type="checkbox" id="continue" /> 单步续聊</label>
+      </div>
       <footer>
         <span id="status" role="status">就绪</span
         ><button disabled id="stop">停止</button

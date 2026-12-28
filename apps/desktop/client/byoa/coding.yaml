@@ -1,0 +1,14 @@
+steps:
+  - role: 任务拆解
+    profile: claude
+    prompt: 梳理接口契约，划分两份可独立验证的任务，避免修改同一文件。禁止修改工作区。
+  - role: 实现
+    profile: coder
+    parallel: feature
+    isolate: true
+    prompt: 在独立工作树实现核心逻辑并执行相关测试。不要提交、推送或合并。列出变更和验收结果。
+  - role: 测试
+    profile: coder
+    parallel: feature
+    isolate: true
+    prompt: 在独立工作树只补充回归测试。看不到另一分支的改动，注明需要合并后重验的测试。不要提交或推送。

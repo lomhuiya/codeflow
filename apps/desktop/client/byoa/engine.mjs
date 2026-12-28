@@ -1,3 +1,5 @@
+import { prepareGroup } from "./worktrees.mjs";
+import { identity, previousId, sessionId } from "./sessions.mjs";
 import { compileCanvas } from "./graph.mjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -41,6 +43,7 @@ export function plan(text, profiles = defaults) {
             "fallback",
             "confirm",
             "parallel",
+            "isolate",
             "review",
             "routes",
             "when",
@@ -73,6 +76,22 @@ export function plan(text, profiles = defaults) {
       !["minimal", "low", "medium", "high", "xhigh", "max"].includes(s.effort)
     )
       fail("思考强度无效");
+    if (s.isolate !== undefined && typeof s.isolate !== "boolean")
+      fail("isolate 必须为布尔值");
+    if (s.isolate) {
+      if (
+        !s.parallel ||
+        steps.slice(i).some((t) => t?.parallel !== s.parallel) ||
+        steps.some((t) => t?.parallel === s.parallel && !t.isolate)
+      )
+        fail("隔离编码只允许在流程末尾的完整并行组中启用");
+      if (
+        [s.profile, ...(s.fallback ?? [])].some(
+          (id) => profiles[id].type === "api",
+        )
+      )
+        fail("隔离编码需要本机 CLI");
+    }
     if (s.parallel !== undefined) {
       if (!validName(s.parallel)) fail("并行组名无效");
       if (steps[i - 1]?.parallel !== s.parallel) {
@@ -83,7 +102,7 @@ export function plan(text, profiles = defaults) {
       }
       for (const id of [s.profile, ...(s.fallback ?? [])]) {
         const p = profiles[id];
-        if (p.write || !["codex", "api"].includes(p.type))
+        if (!s.isolate && (p.write || !["codex", "api"].includes(p.type)))
           fail("并行仅允许只读 Codex 或文本 API，含备用配置");
       }
     }
@@ -143,18 +162,26 @@ export function command(p) {
       return [
         "codex",
         "exec",
+        ...(p.resumeId ? ["resume"] : []),
         "--json",
-        "--sandbox",
-        p.write ? "workspace-write" : "read-only",
+        ...(!p.resumeId
+          ? ["--sandbox", p.write ? "workspace-write" : "read-only"]
+          : [
+              "-c",
+              "sandbox_mode=" +
+                JSON.stringify(p.write ? "workspace-write" : "read-only"),
+            ]),
         ...m,
         ...(effort
           ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)]
           : []),
+        ...(p.resumeId ? [p.resumeId] : []),
         "-",
       ];
     case "claude":
       return [
         "claude",
+        ...(p.resumeId ? ["--resume", p.resumeId] : []),
         "-p",
         "--verbose",
         "--output-format",
@@ -165,6 +192,7 @@ export function command(p) {
     case "gemini":
       return [
         "gemini",
+        ...(p.resumeId ? ["--resume", p.resumeId] : []),
         "--output-format",
         "stream-json",
         "-p",
@@ -225,7 +253,7 @@ export function decode(e) {
   return e.choices?.[0]?.delta?.content;
 }
 
-async function cli(p, input, cwd, emit, signal) {
+async function cli(p, input, cwd, emit, signal, capture) {
   const [name, ...args] = command(p);
   const [file, argv] = executable(p.bin || name, args);
   const env = {};
@@ -272,6 +300,8 @@ async function cli(p, input, cwd, emit, signal) {
         } catch {
           fail("CLI 返回了无效 JSON");
         }
+        const sid = sessionId(p.type, event);
+        if (sid) capture(sid);
         const delta =
           decode(event) || (!sent && event.type === "result" && event.result);
         if (typeof delta === "string" && delta) {
@@ -373,6 +403,7 @@ export async function run({
   task,
   cwd,
   history = [],
+  nativeChat = false,
   signal,
   notify = () => {},
   approve = async () => false,
@@ -381,7 +412,7 @@ export async function run({
   const steps = plan(text, profiles);
   if (!task?.trim() || task.length > 60000) fail("请输入任务，最多 6 万字符");
   const turns = [...history];
-  async function execute(s, signal, report, context) {
+  async function execute(s, signal, report, context, worktree) {
     const input = [
       "角色 " + s.role,
       s.prompt,
@@ -418,6 +449,14 @@ export async function run({
         p.model = s.model ?? p.model;
         p.effort = s.effort ?? p.effort;
       }
+      const sessionKey =
+        nativeChat &&
+        steps.length === 1 &&
+        ["codex", "claude", "gemini"].includes(p.type)
+          ? identity(cwd, id, p, s.role, s.prompt)
+          : null;
+      delete p.resumeId;
+      if (sessionKey) p.resumeId = previousId(context.at(-1), sessionKey);
       signal?.throwIfAborted();
       if (
         (s.confirm || index || p.write || p.type === "custom") &&
@@ -441,12 +480,24 @@ export async function run({
           report({ chunk });
         };
         report({ role: s.role, id, attempt: i + 1 });
-        let stats;
+        let stats,
+          sid = p.resumeId;
         try {
           stats =
             p.type === "api"
               ? await api(p, input, emit, abort)
-              : await cli(p, input, cwd, emit, abort);
+              : await cli(
+                  p,
+                  p.resumeId
+                    ? ["角色 " + s.role, s.prompt, "任务 " + task].join("\n")
+                    : input,
+                  worktree?.path ?? cwd,
+                  emit,
+                  abort,
+                  (value) => {
+                    sid = value;
+                  },
+                );
           abort.throwIfAborted();
           if (!output.trim()) fail("执行器没有返回正文");
         } catch (e) {
@@ -459,6 +510,9 @@ export async function run({
           throw e;
         }
         const turn = { role: s.role, id, model: p.model, task, output, stats };
+        if (worktree) turn.worktree = worktree;
+        if (sessionKey && sid) turn.session = { key: sessionKey, id: sid };
+        if (p.resumeId) report({ message: "已续接 " + id + " 的 CLI 会话" });
         report({ stats });
         return turn;
       }
@@ -476,6 +530,18 @@ export async function run({
     }
     if (step.parallel) {
       const group = steps.filter((s) => s.parallel === step.parallel);
+      if (
+        step.isolate &&
+        !(await approve(
+          "从当前 HEAD 创建 " +
+            group.length +
+            " 个独立分支和相邻工作目录？完成或失败后均保留目录，不合并。",
+        ))
+      )
+        fail("取消隔离编码");
+      const worktrees = step.isolate
+        ? await prepareGroup(cwd, group, notify, signal)
+        : [];
       const cancel = new AbortController();
       const combined = signal
         ? AbortSignal.any([signal, cancel.signal])
@@ -486,7 +552,13 @@ export async function run({
       const results = await Promise.allSettled(
         group.map(async (s, k) => {
           try {
-            return await execute(s, combined, (e) => logs[k].push(e), turns);
+            return await execute(
+              s,
+              combined,
+              (e) => logs[k].push(e),
+              turns,
+              worktrees[k],
+            );
           } catch (error) {
             if (!failed) {
               failed = error;

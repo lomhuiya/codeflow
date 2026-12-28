@@ -22,6 +22,7 @@ type Channel = {
   invoke(data: Record<string, unknown>): Promise<unknown>;
   onProgress(
     listener: (event: {
+      key?: string;
       role?: string;
       id?: string;
       chunk?: string;
@@ -174,6 +175,7 @@ function start() {
     status.value = "执行中";
     append("\n● " + task.value + "\n");
     off = bridge!.onProgress((e) => {
+      if(e.key && e.key!==props.session)return;
       if (e.message) append("\n" + e.message);
       if (e.role) append("\n▶ " + e.role + " · " + e.id + "\n");
       if (e.chunk) append(e.chunk);

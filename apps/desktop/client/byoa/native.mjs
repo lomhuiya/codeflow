@@ -1,3 +1,4 @@
+import { design } from "./supervisor.mjs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { localSettings } from "./local.mjs";
@@ -20,7 +21,7 @@ export function createLocalRunner({ app, dialog, shell, window, send }) {
   async function invoke(data) {
     if (closed) throw Error("面板已关闭");
     if (data.action === "stop") {
-      active?.abort();
+      if (!active?.owner || active.owner === data.key) active?.abort();
       return;
     }
     if (busy) throw Error("本机已有任务在执行");
@@ -38,7 +39,7 @@ export function createLocalRunner({ app, dialog, shell, window, send }) {
         return cwd;
       }
       if (!cwd || data.cwd !== cwd) throw Error("请先选择执行目录");
-      if (!["run", "restore", "clear"].includes(data.action))
+      if (!["run", "design", "chat", "restore", "clear"].includes(data.action))
         throw Error("无效操作");
       if (typeof data.key !== "string" || !data.key || data.key.length > 500)
         throw Error("缺少工作流标识");
@@ -65,7 +66,7 @@ export function createLocalRunner({ app, dialog, shell, window, send }) {
             .get(cwd, data.key)?.turns ?? "[]",
         );
       if (data.action === "restore") {
-        if (!(await approve("将本机记录载入当前画布？")))
+        if (!(await approve("将本机记录载入当前面板？")))
           throw Error("取消读取");
         return history();
       }
@@ -78,8 +79,34 @@ export function createLocalRunner({ app, dialog, shell, window, send }) {
         );
         return;
       }
-      const steps = plan(data.flow, local);
       const controller = (active = new AbortController());
+      controller.owner = data.key;
+      if (data.action === "design")
+        return await design({
+          profiles: local,
+          profile: data.profile,
+          model: data.model,
+          effort: data.effort,
+          cwd,
+          task: data.task,
+          signal: controller.signal,
+          approve,
+        });
+      const chat = data.action === "chat";
+      const flow = chat
+        ? JSON.stringify({
+            steps: [
+              {
+                role: "本机助手",
+                profile: data.profile,
+                model: data.model,
+                effort: data.effort,
+                prompt: "按用户要求处理当前项目，区分已验证结果和假设。",
+              },
+            ],
+          })
+        : data.flow;
+      const steps = plan(flow, local);
       const targets = steps
         .map(
           (s) =>
@@ -90,21 +117,22 @@ export function createLocalRunner({ app, dialog, shell, window, send }) {
         !(await approve(
           "将任务、角色指令" +
             (data.resume ? "和本机历史" : "") +
-            "发送至下列配置，并将输出显示在当前画布？\n" +
+            "发送至下列配置，并将输出显示在当前面板？\n" +
             targets,
         ))
       )
         throw Error("取消执行");
       controller.signal.throwIfAborted();
       await run({
-        text: data.flow,
+        text: flow,
+        nativeChat: chat,
         task: data.task,
         cwd,
         profiles: local,
         history: data.resume ? history() : [],
         signal: controller.signal,
         approve,
-        notify: send,
+        notify: (value) => send({ ...value, key: data.key }),
         save: (turns) => {
           controller.signal.throwIfAborted();
           db.prepare(

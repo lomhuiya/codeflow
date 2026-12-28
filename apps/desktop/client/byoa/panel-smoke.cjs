@@ -33,9 +33,12 @@ for (const [file, name] of [
     outfile: out(name),
   });
 }
+const chat = process.argv.includes("--chat");
 const filename = join(
   web,
-  "src/features/orchestration/components/byoa-panel.vue",
+  chat
+    ? "src/features/chat/components/byoa-chat.vue"
+    : "src/features/orchestration/components/byoa-panel.vue",
 );
 const { descriptor } = sfc.parse(readFileSync(filename, "utf8"), { filename });
 const component = sfc.compileScript(descriptor, {
@@ -49,12 +52,14 @@ buildSync({
     loader: "ts",
     contents:
       component.content +
-      String.raw`
+      (chat
+        ? ';import {createApp} from "vue"; createApp(Panel,{session:"chat-id",disabled:false}).mount("#app")'
+        : String.raw`
 import {createApp} from "vue"
 const nodes=["start","parallel-fork","role","role","parallel-join","role","role","end"].map((type,i)=>({id:String(i),type,label:"role"+i}))
 const edges=["01","12","13","24","34","45","56","67"].map(([sourceNodeId,targetNodeId])=>({sourceNodeId,targetNodeId}))
 createApp(Panel,{session:"test",snapshot:()=>({nodes,edges}),promptFor:()=>"test-brief",imported:{"6":{profile:"mock",review:1}}}).mount("#app")
-`,
+`),
   },
   bundle: true,
   platform: "browser",
@@ -81,6 +86,10 @@ app
       const input = JSON.parse(body).messages[0].content;
       requests.push(input);
       let text = "output-" + input.split("\n")[0];
+      if (input.startsWith("角色 Super Agent"))
+        text = JSON.stringify({
+          steps: [{ profile: "mock", role: "设计", prompt: "测试" }],
+        });
       if (input.startsWith("角色 role6"))
         text = requests.length === 4 ? "fix-again\nREWORK" : "PASS";
       res
@@ -127,7 +136,10 @@ app
       assert.equal(event.senderFrame, wc.mainFrame);
       return runner.invoke(data);
     });
-    const js = (code) => wc.executeJavaScript(code);
+    const js = (code) =>
+      wc.executeJavaScript(code).catch((e) => {
+        throw Error(code + " " + e.message);
+      });
     const click = async (name) =>
       js(
         'Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()===' +
@@ -149,6 +161,49 @@ app
       await waitFor(
         "document.querySelector('header span').textContent!=='未选择'",
       );
+    }
+    if (chat) {
+      await window.loadFile(out("panel.html"));
+      await click("BYOA 对话");
+      await waitFor(
+        "document.querySelector('dialog[open] select[aria-label=执行配置]').value==='mock'",
+      );
+      await click("选择目录");
+      await waitFor(
+        "document.querySelector('header span').textContent!=='未选择'",
+      );
+      const task = () =>
+        js(
+          'var input=document.querySelector("textarea[aria-label=本机任务]");input.value="test";input.dispatchEvent(new Event("input"));true',
+        );
+      await task();
+      await click("发送");
+      await waitFor(
+        "document.querySelector('pre').textContent.includes('output-角色 本机助手') && !document.querySelector('fieldset').disabled",
+      );
+      await js(
+        'const sel=document.querySelector("select");sel.selectedIndex=1;sel.dispatchEvent(new Event("change"));true',
+      );
+      await task();
+      await click("生成计划");
+      await waitFor(
+        "document.querySelector('main textarea').value.includes('设计')",
+      );
+      assert.equal(requests.length, 2);
+      await click("确认执行计划");
+      await waitFor(
+        "document.querySelector('pre').textContent.includes('output-角色 设计') && !document.querySelector('fieldset').disabled",
+      );
+      assert.equal(requests.length, 3);
+      await click("恢复");
+      await waitFor(
+        "document.querySelector('[role=status]').textContent.includes('已载入 2')",
+      );
+      runner.dispose();
+      server.close();
+      console.log("BYOA chat smoke passed");
+      app.exit(0);
+      return;
     }
     await open();
     await js(

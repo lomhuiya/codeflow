@@ -8,9 +8,11 @@
   "engines": { "node": ">=22.16.0 <23 || >=24 <25" },
   "scripts": {
     "byoa": "pnpm --filter @codeflowai/desktop exec electron client/byoa/main.cjs",
+    "byoa:deliver": "node apps/desktop/client/byoa/delivery.mjs",
+    "test:byoa:chat": "pnpm --filter @codeflowai/desktop exec electron client/byoa/panel-smoke.cjs --chat",
     "test:byoa:panel": "pnpm --filter @codeflowai/desktop exec electron client/byoa/panel-smoke.cjs",
     "test:byoa:desktop": "pnpm --filter @codeflowai/desktop exec electron client/byoa/smoke.cjs",
-    "test:byoa": "node --test apps/desktop/client/byoa/engine.test.mjs",
+    "test:byoa": "node --test apps/desktop/client/byoa/engine.test.mjs apps/desktop/client/byoa/integration.test.mjs",
     "dev:web": "pnpm --filter @codeflowai/web dev",
     "dev:client": "pnpm --filter @codeflowai/client dev",
     "dev:desktop": "pnpm --filter @codeflowai/desktop dev",

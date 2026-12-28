@@ -93,6 +93,9 @@ app.whenReady().then(async () => {
         }
         return doc.toString();
       }
+      case "list":
+        return Object.keys(profiles());
+      case "design":
       case "run": {
         if (!cwd) throw Error("请选择可信工作区");
         const controller = (active = new AbortController());
@@ -110,7 +113,19 @@ app.whenReady().then(async () => {
                 defaultId: 0,
               })
             ).response === 1;
+          if (action === "design") {
+            const { design } = await import("./supervisor.mjs");
+            return await design({
+              cwd,
+              profiles: local,
+              profile: data.profile,
+              task: data.task,
+              signal: controller.signal,
+              approve,
+            });
+          }
           await run({
+            nativeChat: data.continue === true,
             text: data.flow,
             task: data.task,
             cwd,

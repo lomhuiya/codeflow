@@ -19,6 +19,7 @@ const bind = (id, fn) =>
 const preview = async () => {
   $("steps").replaceChildren();
   const { steps, names } = await call("preview", $("flow").value);
+  updatePlanner(names);
   steps.forEach((s, i) => {
     const row = document.createElement("div");
     row.textContent = [
@@ -27,6 +28,7 @@ const preview = async () => {
       s.when && "条件 " + s.when,
       s.routes && "分流 " + s.routes.join(" / "),
       s.parallel && "并行 " + s.parallel,
+      s.isolate && "独立工作树",
       s.review && "返工上限 " + s.review,
       "→",
       s.profile,
@@ -78,6 +80,7 @@ bind("team", async () => {
 bind("choose", async () => {
   const result = await call("choose");
   if (!result) return;
+  $("continue").checked = false;
   $("path").textContent = result.cwd;
   $("log").textContent = "";
   for (const t of result.turns)
@@ -89,6 +92,7 @@ bind("choose", async () => {
         " · " +
         t.id +
         "\n" +
+        (t.worktree ? t.worktree.branch + " · " + t.worktree.path + "\n" : "") +
         t.output +
         "\n" +
         JSON.stringify(t.stats) +
@@ -134,16 +138,44 @@ listen((e) => {
     );
 });
 bind("stop", () => call("stop"));
+function updatePlanner(names) {
+  const el = $("supervisor"),
+    current = el.value;
+  el.replaceChildren(
+    ...names.map((name) => new Option(name, name, false, name === current)),
+  );
+}
+function busy(value) {
+  document
+    .querySelectorAll("button,textarea,input,select")
+    .forEach((el) => (el.disabled = value));
+  $("stop").disabled = !value;
+}
+bind("design", async () => {
+  const task = $("task").value;
+  if (!task.trim()) return statusOf("请填写任务");
+  if (
+    !confirm(
+      "将当前任务交给调度器生成计划？成功后替换编辑区 YAML，不自动执行。",
+    )
+  )
+    return;
+  busy(true);
+  try {
+    statusOf("生成计划中…");
+    const flow = await call("design", { profile: $("supervisor").value, task });
+    $("flow").value = flow;
+    $("continue").checked = false;
+    await preview();
+    statusOf("计划已生成，请审核后运行");
+  } finally {
+    busy(false);
+  }
+});
 bind("run", async () => {
   const flow = $("flow").value,
     task = $("task").value;
   if (!task.trim()) return statusOf("请填写任务");
-  const busy = (value) => {
-    document
-      .querySelectorAll("button,textarea,input,select")
-      .forEach((el) => (el.disabled = value));
-    $("stop").disabled = !value;
-  };
   busy(true);
   try {
     await preview();
@@ -155,13 +187,16 @@ bind("run", async () => {
       return;
     statusOf("运行中…");
     append("\n\n● " + task);
-    await call("run", { flow, task });
+    await call("run", { flow, task, continue: $("continue").checked });
     statusOf("已完成");
     $("task").value = "";
   } finally {
     busy(false);
   }
 });
+call("list")
+  .then(updatePlanner)
+  .catch((e) => statusOf(e.message));
 call("init").then((data) => {
   team = data.team;
   initial = $("flow").value = data.flow;

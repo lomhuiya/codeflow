@@ -30,6 +30,7 @@ import ManagedServicesModal from "./managed-services-drawer.vue";
 import ChatWorkflowPanel from "./chat-workflow-panel.vue";
 import ChatArtifactPreview from "./chat-artifact-preview.vue";
 import SuperAgentRoleReport from "./super-agent-role-report.vue";
+import ByoaChat from "./byoa-chat.vue";
 import ChatComposer from "../../composer/components/chat-composer.vue";
 import ChatContextMenu from "../../../shared/components/ChatContextMenu.vue";
 import KnowledgeThreadContext from "../../project-knowledge/components/knowledge-thread-context.vue";
@@ -2064,6 +2065,10 @@ defineExpose({ locateMessage, prepareThreadSwitch });
               </template>
               <template v-if="slots['toolbar-before-model']" #toolbar-before-model="slotProps"><slot name="toolbar-before-model" v-bind="slotProps" /></template>
               <template #toolbar-extra>
+                <ByoaChat v-if="!isSharedWorkspace && canWrite && !threadReadOnly && !conversation?.invalidated && !maintenanceBusy && !composerBlocked && props.interactionActive !== false"
+                  :key="JSON.stringify([props.workspaceId, thread.id])"
+                  :session="JSON.stringify(['chat', props.workspaceId, thread.id])"
+                  :disabled="Boolean(effectiveRunningState?.runningTurnId)" />
                 <div v-if="hasAuxiliaryComposerPanels && !useCompactComposerAux" class="composer__toolbar-widgets">
                   <TodolistBar v-if="!effectiveAssistantMode && conversation?.currentTodolist" :conversation="conversation" mode="toolbar" />
                   <ManagedServicesPanel
